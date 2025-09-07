@@ -1,0 +1,264 @@
+<!-- =====================================
+FILES OVERVIEW (copy each block into its own file)
+- index.html
+- app.js
+- episodes.json
+- manifest.json
+- service-worker.js
+- /icons/icon-192.png  (placeholder)
+- /icons/icon-512.png  (placeholder)
+===================================== -->
+
+<!-- ============================
+File: index.html
+============================ -->
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KindSein Podcast</title>
+  <meta name="theme-color" content="#e9dddb" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <style>
+    :root {
+      --bg: #fff;
+      --card: #f8f6f6;
+      --ink: #2a2a2a;
+      --muted: #6b6b6b;
+      --brand: #e9dddb; /* deine E-Book-Farbe */
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family: "Josefin Sans", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;color:var(--ink);background:var(--bg)}
+    header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid #eee;z-index:10}
+    .wrap{max-width:880px;margin:0 auto;padding:16px}
+    .brand{display:flex;align-items:center;gap:10px}
+    .brand h1{font-size:22px;margin:0}
+    .cta{display:flex;gap:8px}
+    button{appearance:none;border:1px solid #ddd;background:#fff;border-radius:12px;padding:10px 14px;cursor:pointer}
+    button.primary{background:var(--brand);border-color:var(--brand)}
+    .grid{display:grid;grid-template-columns:1fr;gap:14px;margin-top:16px}
+    @media (min-width: 820px){.grid{grid-template-columns: 1.2fr .8fr}}
+    .card{background:var(--card);border-radius:16px;padding:16px}
+    .title{font-weight:700;margin:0 0 8px 0;font-size:18px}
+    .muted{color:var(--muted);font-size:14px}
+    .ep{display:flex;gap:12px;align-items:center;padding:10px;border-radius:12px;background:#fff}
+    .ep h3{margin:0;font-size:16px}
+    .ep small{color:var(--muted)}
+    .list{display:flex;flex-direction:column;gap:10px}
+    audio{width:100%;}
+    .badge{display:inline-block;background:#fff;border:1px solid #eee;border-radius:999px;padding:6px 10px;font-size:12px}
+    footer{padding:40px 16px;color:var(--muted);text-align:center}
+    .notice{background:#fff8f6;border:1px solid #f1e5e1;padding:10px;border-radius:10px}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap" style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+      <div class="brand">
+        <img src="icons/icon-192.png" alt="Icon" width="28" height="28" />
+        <h1>KindSein – Podcast & Impulse</h1>
+      </div>
+      <div class="cta">
+        <button id="installBtn" class="primary" hidden>App installieren</button>
+        <button id="refreshBtn" title="Episoden aktualisieren">↻ Aktualisieren</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="grid">
+      <section class="card">
+        <p class="badge">Wöchentlich neu · Offline hörbar · Eigene App</p>
+        <h2 class="title">Gerade läuft</h2>
+        <div id="nowPlaying" class="notice" style="margin-bottom:10px;display:none"></div>
+        <audio id="player" controls preload="metadata"></audio>
+      </section>
+
+      <aside class="card">
+        <h2 class="title">Über diesen Raum</h2>
+        <p>Ein sicherer Ort für Eltern & Wegbegleiter. Ohne Plattformen, ohne Werbung. Nur Du, dein Atem, deine Impulse.</p>
+        <ul class="muted">
+          <li>Tippe oben auf <strong>App installieren</strong> für die eigene Handy‑App (PWA).</li>
+          <li>Neue Folge? Tippe auf <strong>Aktualisieren</strong>.</li>
+          <li>Offline hören: Seite einmal öffnen, die Folge starten – danach ist sie verfügbar.</li>
+        </ul>
+      </aside>
+    </div>
+
+    <section class="card" style="margin-top:16px">
+      <h2 class="title">Episoden</h2>
+      <div id="episodes" class="list"></div>
+    </section>
+  </main>
+
+  <footer>
+    <small>© <span id="year"></span> IchSein · Yin Yoga · Human Design · Coaching</small>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
+
+
+<!-- ============================
+File: app.js
+============================ -->
+// Basic PWA + Podcast list loader
+let deferredPrompt;
+const installBtn = document.getElementById('installBtn');
+const refreshBtn = document.getElementById('refreshBtn');
+const player = document.getElementById('player');
+const nowPlaying = document.getElementById('nowPlaying');
+const episodesEl = document.getElementById('episodes');
+
+// Footer year
+document.getElementById('year').textContent = new Date().getFullYear();
+
+// PWA install prompt
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  installBtn.hidden = false;
+});
+
+installBtn?.addEventListener('click', async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  const { outcome } = await deferredPrompt.userChoice;
+  if (outcome === 'accepted') installBtn.hidden = true;
+  deferredPrompt = null;
+});
+
+// Register Service Worker
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('service-worker.js');
+  });
+}
+
+// Fetch episodes
+async function loadEpisodes(force = false){
+  try{
+    const url = 'episodes.json' + (force ? `?v=${Date.now()}` : '');
+    const res = await fetch(url);
+    const data = await res.json();
+
+    // Render list
+    episodesEl.innerHTML = '';
+    data.episodes.forEach((ep, idx) => {
+      const item = document.createElement('div');
+      item.className = 'ep';
+      item.innerHTML = `
+        <button aria-label="Abspielen" style="border:none;background:#fff;border-radius:10px;padding:8px 10px" data-src="${ep.url}" data-title="${ep.title}">▶</button>
+        <div style="flex:1 1 auto">
+          <h3>${ep.title}</h3>
+          <small class="muted">${ep.date} · ${ep.duration || ''}</small>
+          <div class="muted">${ep.description || ''}</div>
+        </div>
+        <a href="${ep.url}" download title="Download">⤓</a>
+      `;
+      item.querySelector('button').addEventListener('click', () => playEp(ep));
+      episodesEl.appendChild(item);
+
+      // Autoload first episode
+      if (idx === 0 && !player.src) {
+        playEp(ep, false);
+      }
+    });
+  } catch(err){
+    episodesEl.innerHTML = `<div class="notice">Konnte Episoden nicht laden. Prüfe <code>episodes.json</code>.</div>`;
+  }
+}
+
+function playEp(ep, autoplay = true){
+  player.src = ep.url;
+  nowPlaying.style.display = 'block';
+  nowPlaying.textContent = `Läuft: ${ep.title}`;
+  if (autoplay) player.play();
+}
+
+refreshBtn?.addEventListener('click', () => loadEpisodes(true));
+
+loadEpisodes();
+
+
+/* ============================
+File: episodes.json
+============================ */
+{
+  "episodes": [
+    {
+      "title": "Folge 01 – Yoga muss anders werden",
+      "date": "2025-09-07",
+      "duration": "12:34",
+      "url": "https://example.com/audio/folge-01.mp3",
+      "description": "Warum Leistung, Vergleich & Druck im Yoga nichts verloren haben – und wie du Räume ohne Bewertung öffnest."
+    },
+    {
+      "title": "Folge 02 – Yin Yoga & Coaching: Die Brücke",
+      "date": "2025-09-14",
+      "duration": "16:20",
+      "url": "https://example.com/audio/folge-02.mp3",
+      "description": "Wie Fragen Tiefe schenken, wenn der Körper still wird und die Seele spricht."
+    }
+  ]
+}
+
+
+/* ============================
+File: manifest.json
+============================ */
+{
+  "name": "KindSein Podcast & Impulse",
+  "short_name": "KindSein",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#e9dddb",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
+
+
+/* ============================
+File: service-worker.js
+============================ */
+const CACHE_NAME = 'kindsein-cache-v1';
+const ASSETS = [
+  '/',
+  '/index.html',
+  '/app.js',
+  '/manifest.json',
+  '/episodes.json',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png'
+];
+self.addEventListener('install', (e) => {
+  e.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+  );
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+  );
+});
+self.addEventListener('fetch', (e) => {
+  const { request } = e;
+  if (request.method !== 'GET') return;
+  e.respondWith(
+    caches.match(request).then(cached => {
+      const fetchPromise = fetch(request).then(networkRes => {
+        const copy = networkRes.clone();
+        caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
+        return networkRes;
+      }).catch(() => cached);
+      return cached || fetchPromise;
+    })
+  );
+});
